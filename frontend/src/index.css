@@ -104,7 +104,26 @@ canvas {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
-  margin-bottom: 22px;
+  margin-bottom: 16px;
+}
+
+.title-secondary-row {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 20px;
+}
+
+.title-dex-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 18px;
+}
+
+.title-dex-count {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 12px;
+  color: #f7e4a6;
 }
 
 .mode-button {
@@ -305,8 +324,23 @@ canvas {
 }
 
 .hud-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: #f7e4a6;
   border-color: rgba(247, 228, 166, 0.36);
+}
+
+.hud-new-badge {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(164, 245, 168, 0.22);
+  border: 1px solid rgba(164, 245, 168, 0.55);
+  color: #baffbe;
 }
 
 /* Completed planet showcase modal */
@@ -508,8 +542,264 @@ canvas {
 
 .showcase-secondary-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+/* Part Dex modal */
+.dex-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(8, 6, 22, 0.8);
+  backdrop-filter: blur(7px);
+}
+
+.dex-modal {
+  width: min(920px, 100%);
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 24px;
+  border-radius: 10px;
+  background: rgba(20, 17, 46, 0.95);
+  border: 1px solid rgba(206, 196, 250, 0.32);
+  box-shadow:
+    0 24px 60px rgba(4, 2, 16, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dex-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.dex-eyebrow {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: #a9a1d6;
+  margin-bottom: 4px;
+}
+
+.dex-title {
+  font-size: 21px;
+  font-weight: 700;
+  color: #f6f3ff;
+}
+
+.dex-header-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.dex-progress-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.dex-progress-text {
+  font-family: 'Courier New', 'Hiragino Kaku Gothic ProN', monospace;
+  font-size: 12px;
+  color: #f7e4a6;
+}
+
+.dex-progress-track {
+  width: 150px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(196, 186, 245, 0.16);
+  overflow: hidden;
+}
+
+.dex-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b89cff, #f7e4a6);
+  transition: width 220ms ease;
+}
+
+.dex-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dex-tab {
+  padding: 6px 12px;
+  border-radius: 5px;
+  border: 1px solid rgba(196, 186, 245, 0.24);
+  background: rgba(30, 26, 66, 0.7);
+  color: #c8c1e6;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.dex-tab:hover {
+  background: rgba(46, 40, 96, 0.85);
+  color: #f4f1ff;
+}
+
+.dex-tab--active {
+  background: rgba(246, 223, 152, 0.18);
+  border-color: rgba(246, 223, 152, 0.65);
+  color: #fff2c6;
+  font-weight: 600;
+}
+
+.dex-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+}
+
+.dex-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 4px;
+  align-content: start;
+}
+
+.dex-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(196, 186, 245, 0.2);
+  background: rgba(28, 24, 62, 0.72);
+  color: #eeeaff;
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.dex-item:hover {
+  transform: translateY(-1px);
+  border-color: rgba(196, 186, 245, 0.5);
+  background: rgba(42, 36, 90, 0.85);
+}
+
+.dex-item--unknown {
+  background: rgba(18, 15, 42, 0.72);
+  color: #8c85b5;
+}
+
+.dex-item--selected {
+  border-color: rgba(246, 223, 152, 0.8);
+  background: rgba(52, 44, 108, 0.9);
+  box-shadow: 0 0 0 1px rgba(246, 223, 152, 0.35);
+}
+
+.dex-item-icon {
+  width: 68px;
+  height: 68px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(14, 11, 34, 0.78);
+}
+
+.dex-item-name {
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  word-break: keep-all;
+}
+
+.dex-item-stars {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #f7e4a6;
+}
+
+.dex-item--unknown .dex-item-stars {
+  color: #5e5787;
+}
+
+.dex-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px;
+  border-radius: 8px;
+  background: rgba(15, 12, 36, 0.82);
+  border: 1px solid rgba(196, 186, 245, 0.24);
+  text-align: center;
+}
+
+.dex-detail-icon {
+  width: 112px;
+  height: 112px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(22, 18, 52, 0.85);
+  border: 1px solid rgba(196, 186, 245, 0.22);
+}
+
+.dex-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.dex-detail-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(184, 156, 255, 0.16);
+  color: #d6ceff;
+}
+
+.dex-detail-badge--rarity {
+  background: rgba(247, 228, 166, 0.16);
+  color: #f7e4a6;
+}
+
+.dex-detail-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: #f7f4ff;
+}
+
+.dex-detail-desc {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #cdc7ea;
+}
+
+.dex-detail-date {
+  margin-top: auto;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11px;
+  color: #948dbf;
 }
 
 @media (max-width: 720px) {
@@ -521,6 +811,19 @@ canvas {
 
   .showcase-canvas-frame {
     max-width: 280px;
+  }
+
+  .dex-modal {
+    padding: 16px;
+  }
+
+  .dex-body {
+    grid-template-columns: 1fr;
+  }
+
+  .dex-detail {
+    order: -1;
+    padding: 14px;
   }
 }
 

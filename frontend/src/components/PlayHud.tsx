@@ -2,6 +2,7 @@ import type { GameHudSnapshot } from '../game/types';
 
 interface PlayHudProps {
   hud: GameHudSnapshot;
+  isNewDiscovery: boolean;
   onComplete: () => void;
   onReturnTitle: () => void;
 }
@@ -13,7 +14,12 @@ function formatTimer(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function PlayHud({ hud, onComplete, onReturnTitle }: PlayHudProps) {
+export function PlayHud({
+  hud,
+  isNewDiscovery,
+  onComplete,
+  onReturnTitle,
+}: PlayHudProps) {
   const isTimed = hud.mode === 'timed';
   const isLowTime = isTimed && hud.remainingSeconds <= 10;
 
@@ -59,8 +65,12 @@ export function PlayHud({ hud, onComplete, onReturnTitle }: PlayHudProps) {
 
       <footer className="hud-bottom">
         {hud.lastCollectedPartName ? (
-          <div className="hud-toast" key={`${hud.attachedCount}-${hud.lastCollectedPartName}`}>
-            + {hud.lastCollectedPartName}
+          <div
+            className="hud-toast"
+            key={`${hud.attachedCount}-${hud.lastCollectedPartName}`}
+          >
+            {isNewDiscovery && <span className="hud-new-badge">NEW</span>}
+            <span>+ {hud.lastCollectedPartName}</span>
           </div>
         ) : (
           <div className="hud-guide">

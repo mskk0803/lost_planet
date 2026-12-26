@@ -1,10 +1,18 @@
 import type { GameMode } from '../game/types';
 
 interface TitleOverlayProps {
+  discoveredCount: number;
+  totalPartsCount: number;
   onSelectMode: (mode: GameMode) => void;
+  onOpenDex: () => void;
 }
 
-export function TitleOverlay({ onSelectMode }: TitleOverlayProps) {
+export function TitleOverlay({
+  discoveredCount,
+  totalPartsCount,
+  onSelectMode,
+  onOpenDex,
+}: TitleOverlayProps) {
   return (
     <section className="overlay-backdrop" aria-label="タイトル画面">
       <div className="title-card">
@@ -37,6 +45,19 @@ export function TitleOverlay({ onSelectMode }: TitleOverlayProps) {
             <span className="mode-title">無限漂流モード</span>
             <span className="mode-desc">
               時間を忘れてゆっくり漂い、好きなタイミングで完成させる
+            </span>
+          </button>
+        </div>
+
+        <div className="title-secondary-row">
+          <button
+            type="button"
+            className="hud-button hud-button--ghost title-dex-button"
+            onClick={onOpenDex}
+          >
+            <span>パーツ図鑑を見る</span>
+            <span className="title-dex-count">
+              {discoveredCount} / {totalPartsCount}
             </span>
           </button>
         </div>

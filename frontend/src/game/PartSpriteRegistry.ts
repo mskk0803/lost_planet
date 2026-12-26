@@ -481,12 +481,20 @@ function drawPlaceholderSprite(key: PartKey): HTMLCanvasElement {
 export class PartSpriteRegistry {
   private readonly placeholders = new Map<PartKey, HTMLCanvasElement>();
   private readonly loadedImages = new Map<PartKey, HTMLImageElement>();
+  private readonly loadListeners = new Set<() => void>();
 
   constructor() {
     for (const part of PARTS_CATALOG) {
       this.placeholders.set(part.key, drawPlaceholderSprite(part.key));
       this.tryLoadCustomImage(part.key, part.imagePath);
     }
+  }
+
+  public subscribeImageLoads(listener: () => void): () => void {
+    this.loadListeners.add(listener);
+    return () => {
+      this.loadListeners.delete(listener);
+    };
   }
 
   public getSprite(key: PartKey): CanvasImageSource {
@@ -509,6 +517,9 @@ export class PartSpriteRegistry {
     img.onload = () => {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
         this.loadedImages.set(key, img);
+        for (const listener of this.loadListeners) {
+          listener();
+        }
       }
     };
     img.onerror = () => {

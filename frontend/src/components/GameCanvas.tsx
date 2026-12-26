@@ -25,6 +25,8 @@ export function GameCanvas({ onEngineReady, callbacks }: GameCanvasProps) {
 
     const engine = new GameEngine(canvas, {
       onHudChange: (snapshot) => callbacksRef.current.onHudChange?.(snapshot),
+      onPartCollected: (partKey) =>
+        callbacksRef.current.onPartCollected?.(partKey),
       onComplete: (result) => callbacksRef.current.onComplete?.(result),
     });
 

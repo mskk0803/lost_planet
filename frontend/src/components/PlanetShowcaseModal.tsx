@@ -5,6 +5,9 @@ import type { CompletedPlanetSnapshot, GameMode } from '../game/types';
 
 interface PlanetShowcaseModalProps {
   result: CompletedPlanetSnapshot;
+  discoveredCount: number;
+  totalPartsCount: number;
+  onOpenDex: () => void;
   onReplay: (mode: GameMode) => void;
   onReturnTitle: () => void;
 }
@@ -52,6 +55,9 @@ function buildSafeFilename(title: string): string {
 
 export function PlanetShowcaseModal({
   result,
+  discoveredCount,
+  totalPartsCount,
+  onOpenDex,
   onReplay,
   onReturnTitle,
 }: PlanetShowcaseModalProps) {
@@ -220,9 +226,16 @@ export function PlanetShowcaseModal({
               <button
                 type="button"
                 className="hud-button hud-button--ghost"
+                onClick={onOpenDex}
+              >
+                図鑑 ({discoveredCount}/{totalPartsCount})
+              </button>
+              <button
+                type="button"
+                className="hud-button hud-button--ghost"
                 onClick={onReturnTitle}
               >
-                タイトルへ戻る
+                タイトルへ
               </button>
             </div>
           </div>

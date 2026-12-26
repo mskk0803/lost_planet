@@ -1,6 +1,6 @@
 import { DebrisField } from './DebrisField';
 import { FlungDebrisManager } from './FlungDebrisManager';
-import { PARTS_BY_KEY } from './partsCatalog';
+import { PARTS_BY_KEY, type PartKey } from './partsCatalog';
 import { PartSpriteRegistry } from './PartSpriteRegistry';
 import { PlayerRock } from './PlayerRock';
 import { PopEffects } from './PopEffects';
@@ -25,6 +25,7 @@ interface PullSession {
 
 export interface GameEngineCallbacks {
   onHudChange?: (snapshot: GameHudSnapshot) => void;
+  onPartCollected?: (partKey: PartKey) => void;
   onComplete?: (result: CompletedPlanetSnapshot) => void;
 }
 
@@ -266,6 +267,7 @@ export class GameEngine {
     this.player.update(dt, (event) => {
       this.popEffects.spawnAttachPop(event.worldPos, event.accentColor);
       this.lastCollectedPartName = PARTS_BY_KEY[event.partKey].name;
+      this.callbacks.onPartCollected?.(event.partKey);
       this.emitHudIfChanged();
     });
 
