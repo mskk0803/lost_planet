@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { CompletedOverlay } from './components/CompletedOverlay';
 import { GameCanvas } from './components/GameCanvas';
+import { PlanetShowcaseModal } from './components/PlanetShowcaseModal';
 import { PlayHud } from './components/PlayHud';
 import { TitleOverlay } from './components/TitleOverlay';
 import { GameEngine, TIMED_MODE_DURATION_SEC } from './game/GameEngine';
@@ -69,7 +69,7 @@ export default function App() {
       )}
 
       {hud.phase === 'completed' && completedResult && (
-        <CompletedOverlay
+        <PlanetShowcaseModal
           result={completedResult}
           onReplay={handleStartMode}
           onReturnTitle={handleReturnTitle}
