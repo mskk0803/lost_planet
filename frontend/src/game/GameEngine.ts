@@ -1,12 +1,29 @@
 import { DebrisField } from './DebrisField';
+import { FlungDebrisManager } from './FlungDebrisManager';
 import { PartSpriteRegistry } from './PartSpriteRegistry';
 import { PlayerRock } from './PlayerRock';
 import { PopEffects } from './PopEffects';
 import { SpaceBackground } from './SpaceBackground';
 import type { PointerState, Vec2, ViewportSize } from './types';
 
+type InteractionMode = 'none' | 'pan-space' | 'pull-part';
+
+interface PullSession {
+  partId: number;
+  startScreenPos: Vec2;
+  velocity: Vec2;
+}
+
 const MAX_DELTA_SEC = 0.05;
 const CAMERA_FOLLOW_RATE = 10;
+
+// Detach gesture thresholds (screen px & px/sec)
+const INSTANT_DETACH_OUTWARD_PX = 68;
+const RELEASE_DETACH_OUTWARD_PX = 28;
+const FLICK_DETACH_MIN_OUTWARD_PX = 14;
+const FLICK_DETACH_OUTWARD_SPEED = 260;
+const FLING_MIN_SPEED = 560;
+const FLING_MAX_SPEED = 940;
 
 /**
  * Standalone HTML5 Canvas 2D game loop engine.
@@ -21,6 +38,7 @@ export class GameEngine {
   private readonly debrisField: DebrisField;
   private readonly player: PlayerRock;
   private readonly popEffects: PopEffects;
+  private readonly flungDebris: FlungDebrisManager;
 
   private animationFrameId: number | null = null;
   private lastTimestamp = 0;
@@ -30,6 +48,9 @@ export class GameEngine {
   private viewport: ViewportSize = { width: 0, height: 0 };
   private dpr = 1;
   private readonly camera: Vec2 = { x: 0, y: 0 };
+
+  private interactionMode: InteractionMode = 'none';
+  private pullSession: PullSession | null = null;
 
   private readonly pointer: PointerState = {
     isDown: false,
@@ -53,6 +74,7 @@ export class GameEngine {
     this.debrisField = new DebrisField(this.sprites);
     this.player = new PlayerRock();
     this.popEffects = new PopEffects();
+    this.flungDebris = new FlungDebrisManager(this.sprites);
 
     this.canvas.style.cursor = 'grab';
     this.resize();
@@ -118,9 +140,10 @@ export class GameEngine {
       this.popEffects.spawnAttachPop(event.worldPos, event.accentColor);
     });
 
-    const followAlpha = this.pointer.isDown
-      ? 1
-      : 1 - Math.exp(-CAMERA_FOLLOW_RATE * dt);
+    const followAlpha =
+      this.interactionMode === 'pan-space'
+        ? 1
+        : 1 - Math.exp(-CAMERA_FOLLOW_RATE * dt);
     this.camera.x += (this.player.position.x - this.camera.x) * followAlpha;
     this.camera.y += (this.player.position.y - this.camera.y) * followAlpha;
 
@@ -134,6 +157,7 @@ export class GameEngine {
     );
 
     this.captureDebrisInGravityField();
+    this.flungDebris.update(dt);
     this.popEffects.update(dt);
   }
 
@@ -168,8 +192,14 @@ export class GameEngine {
     this.debrisField.render(this.ctx, this.worldToScreen, this.viewport);
 
     const playerScreenPos = this.worldToScreen(this.player.position);
-    this.player.render(this.ctx, playerScreenPos.x, playerScreenPos.y, this.sprites);
+    this.player.render(
+      this.ctx,
+      playerScreenPos.x,
+      playerScreenPos.y,
+      this.sprites
+    );
 
+    this.flungDebris.render(this.ctx, this.worldToScreen, this.viewport);
     this.popEffects.render(this.ctx, this.worldToScreen);
 
     this.ctx.restore();
@@ -206,6 +236,7 @@ export class GameEngine {
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('pointercancel', this.handlePointerUp);
+    this.canvas.addEventListener('pointerleave', this.handlePointerLeave);
   }
 
   private unbindEvents(): void {
@@ -220,10 +251,18 @@ export class GameEngine {
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('pointercancel', this.handlePointerUp);
+    this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
   }
 
   private readonly handleWindowResize = (): void => {
     this.resize();
+  };
+
+  private readonly handlePointerLeave = (): void => {
+    if (!this.pointer.isDown) {
+      this.player.setHoveredPartId(null);
+      this.canvas.style.cursor = 'grab';
+    }
   };
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
@@ -243,8 +282,24 @@ export class GameEngine {
     this.pointer.delta.y = 0;
     this.pointer.lastMoveTime = now;
 
-    this.player.beginDrag(now);
-    this.canvas.style.cursor = 'grabbing';
+    // Check if the player grabbed an attached part to peel/fling it away
+    const playerScreenPos = this.worldToScreen(this.player.position);
+    const hitPartId = this.player.hitTestAttachedPart(pos, playerScreenPos);
+
+    if (hitPartId !== null && this.player.beginPullPart(hitPartId)) {
+      this.interactionMode = 'pull-part';
+      this.pullSession = {
+        partId: hitPartId,
+        startScreenPos: { x: pos.x, y: pos.y },
+        velocity: { x: 0, y: 0 },
+      };
+      this.canvas.style.cursor = 'grabbing';
+    } else {
+      this.interactionMode = 'pan-space';
+      this.pullSession = null;
+      this.player.beginDrag(now);
+      this.canvas.style.cursor = 'grabbing';
+    }
 
     if (this.canvas.setPointerCapture) {
       this.canvas.setPointerCapture(event.pointerId);
@@ -252,12 +307,22 @@ export class GameEngine {
   };
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
-    if (!this.pointer.isDown || this.pointer.pointerId !== event.pointerId) {
+    const pos = this.getCanvasCoords(event);
+
+    // Passive hover feedback for detachable parts
+    if (!this.pointer.isDown) {
+      const playerScreenPos = this.worldToScreen(this.player.position);
+      const hoveredId = this.player.hitTestAttachedPart(pos, playerScreenPos);
+      this.player.setHoveredPartId(hoveredId);
+      this.canvas.style.cursor = hoveredId !== null ? 'pointer' : 'grab';
+      return;
+    }
+
+    if (this.pointer.pointerId !== event.pointerId) {
       return;
     }
 
     const now = performance.now();
-    const pos = this.getCanvasCoords(event);
     const dx = pos.x - this.pointer.position.x;
     const dy = pos.y - this.pointer.position.y;
     const moveDtSec = Math.max((now - this.pointer.lastMoveTime) / 1000, 1 / 240);
@@ -270,7 +335,48 @@ export class GameEngine {
     this.pointer.delta.y += dy;
     this.pointer.lastMoveTime = now;
 
-    this.player.applyDrag(dx, dy, moveDtSec, now);
+    if (this.interactionMode === 'pan-space') {
+      this.player.applyDrag(dx, dy, moveDtSec, now);
+      return;
+    }
+
+    if (this.interactionMode === 'pull-part' && this.pullSession) {
+      const instVx = dx / moveDtSec;
+      const instVy = dy / moveDtSec;
+      this.pullSession.velocity.x = this.pullSession.velocity.x * 0.6 + instVx * 0.4;
+      this.pullSession.velocity.y = this.pullSession.velocity.y * 0.6 + instVy * 0.4;
+
+      const totalDx = pos.x - this.pullSession.startScreenPos.x;
+      const totalDy = pos.y - this.pullSession.startScreenPos.y;
+      const outward = this.player.getAttachedPartOutwardDir(this.pullSession.partId);
+
+      if (!outward) {
+        this.finishPointerInteraction(event.pointerId);
+        return;
+      }
+
+      const outwardPull = totalDx * outward.x + totalDy * outward.y;
+      const tension = Math.min(
+        1,
+        Math.max(0, outwardPull / INSTANT_DETACH_OUTWARD_PX)
+      );
+
+      // Elastic resistance so the part stretches tangibly outward before snapping free
+      const clampedOutward = Math.max(-8, outwardPull);
+      const tangentX = totalDx - outwardPull * outward.x;
+      const tangentY = totalDy - outwardPull * outward.y;
+      const visualOffset: Vec2 = {
+        x: outward.x * clampedOutward * 0.68 + tangentX * 0.45,
+        y: outward.y * clampedOutward * 0.68 + tangentY * 0.45,
+      };
+      this.player.updatePullPart(visualOffset, tension);
+
+      // Instant peel-off once pulled past the snap threshold
+      if (outwardPull >= INSTANT_DETACH_OUTWARD_PX) {
+        this.flingPulledPart(totalDx, totalDy, outward);
+        this.finishPointerInteraction(event.pointerId);
+      }
+    }
   };
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
@@ -279,19 +385,113 @@ export class GameEngine {
     }
 
     const now = performance.now();
-    this.player.endDrag(now);
-    this.canvas.style.cursor = 'grab';
 
-    if (
-      this.canvas.hasPointerCapture &&
-      this.canvas.hasPointerCapture(event.pointerId)
-    ) {
-      this.canvas.releasePointerCapture(event.pointerId);
+    if (this.interactionMode === 'pan-space') {
+      this.player.endDrag(now);
+    } else if (this.interactionMode === 'pull-part' && this.pullSession) {
+      const totalDx = this.pointer.position.x - this.pullSession.startScreenPos.x;
+      const totalDy = this.pointer.position.y - this.pullSession.startScreenPos.y;
+      const outward = this.player.getAttachedPartOutwardDir(this.pullSession.partId);
+
+      if (outward) {
+        const outwardPull = totalDx * outward.x + totalDy * outward.y;
+        const outwardSpeed =
+          this.pullSession.velocity.x * outward.x +
+          this.pullSession.velocity.y * outward.y;
+
+        const shouldDetach =
+          outwardPull >= RELEASE_DETACH_OUTWARD_PX ||
+          (outwardPull >= FLICK_DETACH_MIN_OUTWARD_PX &&
+            outwardSpeed >= FLICK_DETACH_OUTWARD_SPEED);
+
+        if (shouldDetach) {
+          this.flingPulledPart(totalDx, totalDy, outward);
+        } else {
+          this.player.cancelPullPart();
+        }
+      } else {
+        this.player.cancelPullPart();
+      }
     }
 
+    this.finishPointerInteraction(event.pointerId);
+  };
+
+  private flingPulledPart(
+    pullDx: number,
+    pullDy: number,
+    outwardDir: Readonly<Vec2>
+  ): void {
+    if (!this.pullSession) {
+      return;
+    }
+
+    const detached = this.player.detachPart(this.pullSession.partId);
+    if (!detached) {
+      return;
+    }
+
+    // Blend drag direction with outward normal so flung parts always launch cleanly away
+    const pullLen = Math.hypot(pullDx, pullDy);
+    const dragDirX = pullLen > 1 ? pullDx / pullLen : outwardDir.x;
+    const dragDirY = pullLen > 1 ? pullDy / pullLen : outwardDir.y;
+
+    let dirX = dragDirX * 0.7 + outwardDir.x * 0.3;
+    let dirY = dragDirY * 0.7 + outwardDir.y * 0.3;
+    const dirLen = Math.hypot(dirX, dirY) || 1;
+    dirX /= dirLen;
+    dirY /= dirLen;
+
+    const gestureSpeed = Math.hypot(
+      this.pullSession.velocity.x,
+      this.pullSession.velocity.y
+    );
+    const launchSpeed = Math.min(
+      FLING_MAX_SPEED,
+      Math.max(FLING_MIN_SPEED, gestureSpeed * 0.9 + 260)
+    );
+
+    const flingVelocity: Vec2 = {
+      x: this.player.velocity.x * 0.3 + dirX * launchSpeed,
+      y: this.player.velocity.y * 0.3 + dirY * launchSpeed,
+    };
+
+    this.flungDebris.spawn(
+      detached.partKey,
+      detached.worldPos,
+      flingVelocity,
+      detached.worldRotation,
+      detached.scale
+    );
+
+    this.popEffects.spawnDetachPop(
+      detached.worldPos,
+      { x: dirX, y: dirY },
+      detached.accentColor
+    );
+  }
+
+  private finishPointerInteraction(pointerId: number): void {
+    if (
+      this.canvas.hasPointerCapture &&
+      this.canvas.hasPointerCapture(pointerId)
+    ) {
+      this.canvas.releasePointerCapture(pointerId);
+    }
+
+    this.interactionMode = 'none';
+    this.pullSession = null;
     this.pointer.isDown = false;
     this.pointer.pointerId = null;
-  };
+
+    const playerScreenPos = this.worldToScreen(this.player.position);
+    const hoveredId = this.player.hitTestAttachedPart(
+      this.pointer.position,
+      playerScreenPos
+    );
+    this.player.setHoveredPartId(hoveredId);
+    this.canvas.style.cursor = hoveredId !== null ? 'pointer' : 'grab';
+  }
 
   private getCanvasCoords(event: PointerEvent): Vec2 {
     const rect = this.canvas.getBoundingClientRect();

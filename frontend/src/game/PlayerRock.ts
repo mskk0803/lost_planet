@@ -39,6 +39,21 @@ export interface AttachPopEvent {
   accentColor?: string;
 }
 
+export interface DetachedPartInfo {
+  partKey: PartKey;
+  worldPos: Vec2;
+  worldRotation: number;
+  scale: number;
+  outwardDir: Vec2;
+  accentColor?: string;
+}
+
+interface PullingPartState {
+  partId: number;
+  offsetScreen: Vec2;
+  tension: number; // [0..1]
+}
+
 const SPRITE_SIZE = 32;
 const RENDER_SCALE = 2; // 32x32 pixel art rendered sharply at 64x64 CSS px
 const CORE_RADIUS = 24;
@@ -48,6 +63,7 @@ const BASE_ATTACH_DISTANCE = CORE_RADIUS + 13; // ~80% of 32x32*2 part sticks ou
 const MIN_ATTACH_SPACING = 20;
 const ATTACH_RADIAL_STEP = 7;
 const MAX_ATTACH_DISTANCE = 152;
+const PART_HIT_RADIUS = 26;
 const ABSORB_DURATION_SEC = 0.21;
 const POP_BOUNCE_DURATION_SEC = 0.3;
 const ROCK_BOUNCE_DURATION_SEC = 0.22;
@@ -83,23 +99,20 @@ function computePopScale(popAge: number): number {
   }
   const t = Math.max(0, popAge / POP_BOUNCE_DURATION_SEC);
   if (t < 0.34) {
-    // Quick elastic "shupon!" swell
     const k = t / 0.34;
     return 0.78 + 0.54 * (1 - Math.pow(1 - k, 2));
   }
   if (t < 0.72) {
-    // Slight squash settle
     const k = (t - 0.34) / 0.38;
     return 1.32 - 0.39 * k;
   }
-  // Gentle rebound to 1.0
   const k = (t - 0.72) / 0.28;
   return 0.93 + 0.07 * k;
 }
 
 /**
  * Player entity: a small floating rock with inertial drift, a dynamic gravity field,
- * and attached space debris sticking out around its silhouette.
+ * attached space debris sticking out around its silhouette, and pull-to-detach support.
  */
 export class PlayerRock {
   public readonly position: Vec2 = { x: 0, y: 0 };
@@ -113,6 +126,9 @@ export class PlayerRock {
   private isDragging = false;
   private dragVelocity: Vec2 = { x: 0, y: 0 };
   private lastDragTimestamp = 0;
+
+  private hoveredPartId: number | null = null;
+  private pullingState: PullingPartState | null = null;
 
   private readonly attachedParts: AttachedPart[] = [];
   private readonly absorbingParts: AbsorbingPart[] = [];
@@ -134,9 +150,6 @@ export class PlayerRock {
     return this.attachedParts.length;
   }
 
-  /**
-   * Exports attached parts in the exact `planets.parts_data` schema from docs/design.md.
-   */
   public exportPartsData(): PlanetPartData[] {
     return this.attachedParts.map((part) => ({
       part_key: part.partKey,
@@ -150,6 +163,8 @@ export class PlayerRock {
   public resetPlanet(): void {
     this.attachedParts.length = 0;
     this.absorbingParts.length = 0;
+    this.hoveredPartId = null;
+    this.pullingState = null;
     this.gravityRadius = BASE_GRAVITY_RADIUS;
     this.position.x = 0;
     this.position.y = 0;
@@ -158,10 +173,134 @@ export class PlayerRock {
     this.rotation = 0;
   }
 
+  public setHoveredPartId(partId: number | null): void {
+    this.hoveredPartId = partId;
+  }
+
   /**
-   * Captures a drifting debris item inside the gravity field and begins its
-   * smooth suction animation toward a stick-out slot on the planet surface.
+   * Returns the attached part ID under the given screen coordinate, or null.
    */
+  public hitTestAttachedPart(
+    screenPos: Readonly<Vec2>,
+    playerScreenPos: Readonly<Vec2>
+  ): number | null {
+    let bestId: number | null = null;
+    let bestScore = Infinity;
+
+    for (const part of this.attachedParts) {
+      const worldAngle = this.rotation + part.angle;
+      const px = playerScreenPos.x + Math.cos(worldAngle) * part.distance;
+      const py = playerScreenPos.y + Math.sin(worldAngle) * part.distance;
+      const dist = Math.hypot(screenPos.x - px, screenPos.y - py);
+      const hitRadius = PART_HIT_RADIUS * part.scale;
+
+      if (dist <= hitRadius) {
+        // Prefer closest pointer distance; slightly favor outer parts when overlapping
+        const score = dist - part.distance * 0.02;
+        if (score < bestScore) {
+          bestScore = score;
+          bestId = part.id;
+        }
+      }
+    }
+
+    return bestId;
+  }
+
+  public getAttachedPartOutwardDir(partId: number): Vec2 | null {
+    const part = this.attachedParts.find((p) => p.id === partId);
+    if (!part) {
+      return null;
+    }
+    const worldAngle = this.rotation + part.angle;
+    return {
+      x: Math.cos(worldAngle),
+      y: Math.sin(worldAngle),
+    };
+  }
+
+  public beginPullPart(partId: number): boolean {
+    const exists = this.attachedParts.some((p) => p.id === partId);
+    if (!exists) {
+      return false;
+    }
+    this.pullingState = {
+      partId,
+      offsetScreen: { x: 0, y: 0 },
+      tension: 0,
+    };
+    this.hoveredPartId = partId;
+    return true;
+  }
+
+  public updatePullPart(offsetScreen: Readonly<Vec2>, tension: number): void {
+    if (!this.pullingState) {
+      return;
+    }
+    this.pullingState.offsetScreen.x = offsetScreen.x;
+    this.pullingState.offsetScreen.y = offsetScreen.y;
+    this.pullingState.tension = Math.min(1, Math.max(0, tension));
+  }
+
+  public cancelPullPart(): void {
+    if (this.pullingState) {
+      const part = this.attachedParts.find(
+        (p) => p.id === this.pullingState?.partId
+      );
+      if (part) {
+        // Gentle spring-back settle animation
+        part.popAge = POP_BOUNCE_DURATION_SEC * 0.45;
+      }
+    }
+    this.pullingState = null;
+  }
+
+  public detachPart(partId: number): DetachedPartInfo | null {
+    const index = this.attachedParts.findIndex((p) => p.id === partId);
+    if (index === -1) {
+      this.pullingState = null;
+      return null;
+    }
+
+    const [removed] = this.attachedParts.splice(index, 1);
+    const pullOffset =
+      this.pullingState?.partId === partId
+        ? { ...this.pullingState.offsetScreen }
+        : { x: 0, y: 0 };
+
+    if (this.pullingState?.partId === partId) {
+      this.pullingState = null;
+    }
+    if (this.hoveredPartId === partId) {
+      this.hoveredPartId = null;
+    }
+
+    if (!removed) {
+      return null;
+    }
+
+    this.rockBounceAge = 0;
+
+    const worldAngle = this.rotation + removed.angle;
+    const basePos = this.getAttachedPartWorldPosition(removed);
+    const partDef = PARTS_BY_KEY[removed.partKey];
+
+    return {
+      partKey: removed.partKey,
+      worldPos: {
+        x: basePos.x + pullOffset.x,
+        y: basePos.y + pullOffset.y,
+      },
+      worldRotation: this.rotation + removed.rotation,
+      scale: removed.scale,
+      outwardDir: {
+        x: Math.cos(worldAngle),
+        y: Math.sin(worldAngle),
+      },
+      accentColor: partDef.glowColor,
+    };
+  }
+
   public absorbDebris(debris: DriftingDebris): void {
     const dx = debris.position.x - this.position.x;
     const dy = debris.position.y - this.position.y;
@@ -173,7 +312,6 @@ export class PlayerRock {
 
     const targetAngle = startAngle;
     const targetDistance = this.computeStickOutDistance(targetAngle);
-    // Point sprite "up" (-PI/2) radially outward (+angle) with slight organic tilt
     const organicTilt = (Math.random() - 0.5) * 0.26;
     const targetRotation = targetAngle + Math.PI * 0.5 + organicTilt;
     const targetScale = 0.96 + Math.random() * 0.1;
@@ -285,17 +423,17 @@ export class PlayerRock {
       }
     }
 
+    // Slow spin gently while user is gripping a part so pulling feels steady
+    const spinScale = this.pullingState ? 0.25 : 1;
     const driftSpin = (this.velocity.x / MAX_SPEED) * 0.45;
-    this.rotation += (BASE_SPIN_SPEED + driftSpin) * dt;
+    this.rotation += (BASE_SPIN_SPEED + driftSpin) * spinScale * dt;
 
-    // Advance pop-in bounce on attached parts
     for (const part of this.attachedParts) {
       if (part.popAge < POP_BOUNCE_DURATION_SEC) {
         part.popAge = Math.min(POP_BOUNCE_DURATION_SEC, part.popAge + dt);
       }
     }
 
-    // Advance suction animations and snap finished debris onto the planet
     for (let i = this.absorbingParts.length - 1; i >= 0; i--) {
       const item = this.absorbingParts[i];
       if (!item) {
@@ -330,7 +468,6 @@ export class PlayerRock {
       }
     }
 
-    // Gently expand the gravity field as the planet grows larger
     let maxAttachedDistance = this.coreRadius;
     for (const part of this.attachedParts) {
       if (part.distance > maxAttachedDistance) {
@@ -359,8 +496,10 @@ export class PlayerRock {
 
     this.renderGravityField(ctx, drawX, drawY);
     this.renderAbsorbingParts(ctx, drawX, drawY, sprites);
-    this.renderAttachedParts(ctx, drawX, drawY, sprites);
+    this.renderAttachedParts(ctx, drawX, drawY, sprites, false);
     this.renderRockSprite(ctx, drawX, drawY);
+    // Draw actively pulled part on top so the player clearly sees the tug & tension
+    this.renderAttachedParts(ctx, drawX, drawY, sprites, true);
 
     ctx.restore();
   }
@@ -415,7 +554,6 @@ export class PlayerRock {
 
     for (const item of this.absorbingParts) {
       const t = Math.min(1, item.elapsed / item.duration);
-      // Fast accelerating pull into the planet ("shuu-pon!")
       const pullEase = t * t * (1.8 - 0.8 * t);
       const angle =
         this.rotation +
@@ -428,7 +566,6 @@ export class PlayerRock {
         item.startRotation +
         normalizeAngleDiff(item.startRotation, item.targetRotation) * pullEase;
 
-      // Subtle stretch/compress as it pulls in
       const scale = item.targetScale * (1 - 0.14 * Math.sin(t * Math.PI));
 
       const px = Math.round(centerX + Math.cos(angle) * distance);
@@ -436,7 +573,16 @@ export class PlayerRock {
       const partDef = PARTS_BY_KEY[item.partKey];
       const sprite = sprites.getSprite(item.partKey);
 
-      this.drawPartAt(ctx, sprite, px, py, rotation, baseSize * scale, partDef.glowColor, item.glowPhase);
+      this.drawPartAt(
+        ctx,
+        sprite,
+        px,
+        py,
+        rotation,
+        baseSize * scale,
+        partDef.glowColor,
+        item.glowPhase
+      );
     }
   }
 
@@ -444,35 +590,59 @@ export class PlayerRock {
     ctx: CanvasRenderingContext2D,
     centerX: number,
     centerY: number,
-    sprites: PartSpriteRegistry
+    sprites: PartSpriteRegistry,
+    onlyPullingPart: boolean
   ): void {
     if (this.attachedParts.length === 0) {
       return;
     }
 
     const baseSize = PART_SPRITE_SIZE * RENDER_SCALE;
-
-    // Draw outer layers first, then inner layers, then the core rock on top
-    // so every part's base tucks naturally behind the rock silhouette ("nyoki!")
     const ordered = [...this.attachedParts].sort((a, b) => b.distance - a.distance);
 
     for (const part of ordered) {
+      const isPulling = this.pullingState?.partId === part.id;
+      if (onlyPullingPart !== isPulling) {
+        continue;
+      }
+
       const worldAngle = this.rotation + part.angle;
       let distance = part.distance;
       let extraRotation = 0;
 
-      // Special life detail from docs/design.md: the alien wiggles happily on the planet
-      if (part.partKey === 'alien') {
+      if (part.partKey === 'alien' && !isPulling) {
         const hopPhase = this.pulseTime * 3.8 + part.glowPhase;
         distance += Math.abs(Math.sin(hopPhase)) * 3.5;
         extraRotation = Math.sin(hopPhase * 0.5) * 0.12;
       }
 
-      const px = Math.round(centerX + Math.cos(worldAngle) * distance);
-      const py = Math.round(centerY + Math.sin(worldAngle) * distance);
+      const anchorX = Math.round(centerX + Math.cos(worldAngle) * distance);
+      const anchorY = Math.round(centerY + Math.sin(worldAngle) * distance);
+      let px = anchorX;
+      let py = anchorY;
+      let tensionScale = 1;
+
+      if (isPulling && this.pullingState) {
+        const tension = this.pullingState.tension;
+        const wiggleAmp =
+          (part.partKey === 'alien' ? 3.2 : 1.8) * (0.2 + tension * 0.8);
+        const shakeX = Math.sin(this.pulseTime * 48) * wiggleAmp;
+        const shakeY = Math.cos(this.pulseTime * 54) * wiggleAmp;
+
+        px = Math.round(anchorX + this.pullingState.offsetScreen.x + shakeX);
+        py = Math.round(anchorY + this.pullingState.offsetScreen.y + shakeY);
+        tensionScale = 1 + tension * 0.14;
+        if (part.partKey === 'alien') {
+          extraRotation = Math.sin(this.pulseTime * 32) * 0.25;
+        }
+
+        // Draw subtle dotted tension tether from the attachment point to the pulled part
+        this.renderPullTether(ctx, anchorX, anchorY, px, py, tension);
+      }
+
       const worldRotation = this.rotation + part.rotation + extraRotation;
       const popScale = computePopScale(part.popAge);
-      const drawSize = baseSize * part.scale * popScale;
+      const drawSize = baseSize * part.scale * popScale * tensionScale;
 
       const partDef = PARTS_BY_KEY[part.partKey];
       const sprite = sprites.getSprite(part.partKey);
@@ -487,7 +657,55 @@ export class PlayerRock {
         partDef.glowColor,
         part.glowPhase
       );
+
+      // Subtle pixel focus corners when hovering over a detachable part
+      if (!this.pullingState && this.hoveredPartId === part.id) {
+        this.renderHoverCue(ctx, px, py);
+      }
     }
+  }
+
+  private renderPullTether(
+    ctx: CanvasRenderingContext2D,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    tension: number
+  ): void {
+    const steps = 6;
+    ctx.save();
+    ctx.fillStyle = tension > 0.65 ? '#ffd6a8' : '#d8d0ff';
+    ctx.globalAlpha = 0.45 + tension * 0.4;
+
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const dx = Math.round(fromX + (toX - fromX) * t);
+      const dy = Math.round(fromY + (toY - fromY) * t);
+      ctx.fillRect(dx - 1, dy - 1, 2, 2);
+    }
+    ctx.restore();
+  }
+
+  private renderHoverCue(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number
+  ): void {
+    const r = 20;
+    ctx.save();
+    ctx.fillStyle = '#f2eeff';
+    ctx.globalAlpha = 0.55;
+    // 4 tiny pixel corner brackets around hovered attached part
+    ctx.fillRect(cx - r, cy - r, 4, 2);
+    ctx.fillRect(cx - r, cy - r, 2, 4);
+    ctx.fillRect(cx + r - 4, cy - r, 4, 2);
+    ctx.fillRect(cx + r - 2, cy - r, 2, 4);
+    ctx.fillRect(cx - r, cy + r - 2, 4, 2);
+    ctx.fillRect(cx - r, cy + r - 4, 2, 4);
+    ctx.fillRect(cx + r - 4, cy + r - 2, 4, 2);
+    ctx.fillRect(cx + r - 2, cy + r - 4, 2, 4);
+    ctx.restore();
   }
 
   private drawPartAt(
