@@ -1,10 +1,19 @@
 import { DebrisField } from './DebrisField';
 import { FlungDebrisManager } from './FlungDebrisManager';
+import { PARTS_BY_KEY } from './partsCatalog';
 import { PartSpriteRegistry } from './PartSpriteRegistry';
 import { PlayerRock } from './PlayerRock';
 import { PopEffects } from './PopEffects';
 import { SpaceBackground } from './SpaceBackground';
-import type { PointerState, Vec2, ViewportSize } from './types';
+import type {
+  CompletedPlanetSnapshot,
+  GameHudSnapshot,
+  GameMode,
+  GamePhase,
+  PointerState,
+  Vec2,
+  ViewportSize,
+} from './types';
 
 type InteractionMode = 'none' | 'pan-space' | 'pull-part';
 
@@ -13,6 +22,13 @@ interface PullSession {
   startScreenPos: Vec2;
   velocity: Vec2;
 }
+
+export interface GameEngineCallbacks {
+  onHudChange?: (snapshot: GameHudSnapshot) => void;
+  onComplete?: (result: CompletedPlanetSnapshot) => void;
+}
+
+export const TIMED_MODE_DURATION_SEC = 60;
 
 const MAX_DELTA_SEC = 0.05;
 const CAMERA_FOLLOW_RATE = 10;
@@ -27,8 +43,8 @@ const FLING_MAX_SPEED = 940;
 
 /**
  * Standalone HTML5 Canvas 2D game loop engine.
- * Owns animation timing, viewport sizing, Pointer Events, physics, and rendering
- * completely outside React's state lifecycle.
+ * Owns animation timing, viewport sizing, Pointer Events, physics, game session timer,
+ * and rendering completely outside React's state lifecycle.
  */
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
@@ -40,6 +56,8 @@ export class GameEngine {
   private readonly popEffects: PopEffects;
   private readonly flungDebris: FlungDebrisManager;
 
+  private callbacks: GameEngineCallbacks = {};
+
   private animationFrameId: number | null = null;
   private lastTimestamp = 0;
   private isRunning = false;
@@ -48,6 +66,19 @@ export class GameEngine {
   private viewport: ViewportSize = { width: 0, height: 0 };
   private dpr = 1;
   private readonly camera: Vec2 = { x: 0, y: 0 };
+
+  private phase: GamePhase = 'title';
+  private mode: GameMode = 'timed';
+  private remainingTimeSec = TIMED_MODE_DURATION_SEC;
+  private elapsedPlaySec = 0;
+  private lastCollectedPartName: string | null = null;
+
+  // Track last emitted HUD values so React is only notified on discrete changes
+  private lastEmittedPhase: GamePhase | null = null;
+  private lastEmittedMode: GameMode | null = null;
+  private lastEmittedSeconds = -1;
+  private lastEmittedAttachedCount = -1;
+  private lastEmittedPartName: string | null = null;
 
   private interactionMode: InteractionMode = 'none';
   private pullSession: PullSession | null = null;
@@ -61,7 +92,7 @@ export class GameEngine {
     lastMoveTime: 0,
   };
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, callbacks?: GameEngineCallbacks) {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
       throw new Error('Failed to acquire 2D rendering context');
@@ -76,9 +107,19 @@ export class GameEngine {
     this.popEffects = new PopEffects();
     this.flungDebris = new FlungDebrisManager(this.sprites);
 
-    this.canvas.style.cursor = 'grab';
+    if (callbacks) {
+      this.callbacks = callbacks;
+    }
+
+    this.canvas.style.cursor = 'default';
     this.resize();
     this.bindEvents();
+    this.emitHudIfChanged(true);
+  }
+
+  public setCallbacks(callbacks: GameEngineCallbacks): void {
+    this.callbacks = callbacks;
+    this.emitHudIfChanged(true);
   }
 
   public start(): void {
@@ -101,6 +142,62 @@ export class GameEngine {
   public destroy(): void {
     this.stop();
     this.unbindEvents();
+  }
+
+  public startGame(mode: GameMode): void {
+    this.resetActivePointer();
+    this.mode = mode;
+    this.phase = 'playing';
+    this.remainingTimeSec = TIMED_MODE_DURATION_SEC;
+    this.elapsedPlaySec = 0;
+    this.lastCollectedPartName = null;
+
+    this.player.resetPlanet();
+    this.debrisField.clear();
+    this.flungDebris.clear();
+    this.popEffects.clear();
+    this.camera.x = 0;
+    this.camera.y = 0;
+
+    this.canvas.style.cursor = 'grab';
+    this.emitHudIfChanged(true);
+  }
+
+  public completeGame(): void {
+    if (this.phase !== 'playing') {
+      return;
+    }
+
+    this.resetActivePointer();
+    this.phase = 'completed';
+    this.player.velocity.x = 0;
+    this.player.velocity.y = 0;
+    this.canvas.style.cursor = 'default';
+
+    this.emitHudIfChanged(true);
+    this.callbacks.onComplete?.({
+      mode: this.mode,
+      partsData: this.player.exportPartsData(),
+      elapsedSeconds: Math.round(this.elapsedPlaySec),
+    });
+  }
+
+  public returnToTitle(): void {
+    this.resetActivePointer();
+    this.phase = 'title';
+    this.remainingTimeSec = TIMED_MODE_DURATION_SEC;
+    this.elapsedPlaySec = 0;
+    this.lastCollectedPartName = null;
+
+    this.player.resetPlanet();
+    this.debrisField.clear();
+    this.flungDebris.clear();
+    this.popEffects.clear();
+    this.camera.x = 0;
+    this.camera.y = 0;
+
+    this.canvas.style.cursor = 'default';
+    this.emitHudIfChanged(true);
   }
 
   public getViewport(): Readonly<ViewportSize> {
@@ -136,8 +233,40 @@ export class GameEngine {
 
   private update(dt: number): void {
     this.background.update(dt);
+
+    if (this.phase === 'title') {
+      // Gentle ambient cosmic drift on the title backdrop
+      this.camera.x += 8 * dt;
+      this.camera.y += 3 * dt;
+      this.player.position.x = this.camera.x;
+      this.player.position.y = this.camera.y;
+      this.player.update(dt);
+      this.debrisField.update(
+        dt,
+        this.camera,
+        this.player.position,
+        { x: 8, y: 3 },
+        this.player.gravityRadius,
+        this.viewport
+      );
+      return;
+    }
+
+    if (this.phase === 'playing') {
+      this.elapsedPlaySec += dt;
+      if (this.mode === 'timed') {
+        this.remainingTimeSec = Math.max(0, this.remainingTimeSec - dt);
+        if (this.remainingTimeSec <= 0) {
+          this.completeGame();
+          return;
+        }
+      }
+    }
+
     this.player.update(dt, (event) => {
       this.popEffects.spawnAttachPop(event.worldPos, event.accentColor);
+      this.lastCollectedPartName = PARTS_BY_KEY[event.partKey].name;
+      this.emitHudIfChanged();
     });
 
     const followAlpha =
@@ -156,9 +285,44 @@ export class GameEngine {
       this.viewport
     );
 
-    this.captureDebrisInGravityField();
+    if (this.phase === 'playing') {
+      this.captureDebrisInGravityField();
+    }
+
     this.flungDebris.update(dt);
     this.popEffects.update(dt);
+    this.emitHudIfChanged();
+  }
+
+  private emitHudIfChanged(force = false): void {
+    const wholeSeconds =
+      this.mode === 'timed' ? Math.ceil(this.remainingTimeSec) : 0;
+    const attachedCount = this.player.getAttachedPartCount();
+
+    if (
+      !force &&
+      this.lastEmittedPhase === this.phase &&
+      this.lastEmittedMode === this.mode &&
+      this.lastEmittedSeconds === wholeSeconds &&
+      this.lastEmittedAttachedCount === attachedCount &&
+      this.lastEmittedPartName === this.lastCollectedPartName
+    ) {
+      return;
+    }
+
+    this.lastEmittedPhase = this.phase;
+    this.lastEmittedMode = this.mode;
+    this.lastEmittedSeconds = wholeSeconds;
+    this.lastEmittedAttachedCount = attachedCount;
+    this.lastEmittedPartName = this.lastCollectedPartName;
+
+    this.callbacks.onHudChange?.({
+      phase: this.phase,
+      mode: this.mode,
+      remainingSeconds: wholeSeconds,
+      attachedCount,
+      lastCollectedPartName: this.lastCollectedPartName,
+    });
   }
 
   private captureDebrisInGravityField(): void {
@@ -191,13 +355,15 @@ export class GameEngine {
     this.background.render(this.ctx, this.viewport, this.camera);
     this.debrisField.render(this.ctx, this.worldToScreen, this.viewport);
 
-    const playerScreenPos = this.worldToScreen(this.player.position);
-    this.player.render(
-      this.ctx,
-      playerScreenPos.x,
-      playerScreenPos.y,
-      this.sprites
-    );
+    if (this.phase !== 'title') {
+      const playerScreenPos = this.worldToScreen(this.player.position);
+      this.player.render(
+        this.ctx,
+        playerScreenPos.x,
+        playerScreenPos.y,
+        this.sprites
+      );
+    }
 
     this.flungDebris.render(this.ctx, this.worldToScreen, this.viewport);
     this.popEffects.render(this.ctx, this.worldToScreen);
@@ -261,12 +427,12 @@ export class GameEngine {
   private readonly handlePointerLeave = (): void => {
     if (!this.pointer.isDown) {
       this.player.setHoveredPartId(null);
-      this.canvas.style.cursor = 'grab';
+      this.canvas.style.cursor = this.phase === 'playing' ? 'grab' : 'default';
     }
   };
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
-    if (this.pointer.isDown) {
+    if (this.phase !== 'playing' || this.pointer.isDown) {
       return;
     }
 
@@ -282,7 +448,6 @@ export class GameEngine {
     this.pointer.delta.y = 0;
     this.pointer.lastMoveTime = now;
 
-    // Check if the player grabbed an attached part to peel/fling it away
     const playerScreenPos = this.worldToScreen(this.player.position);
     const hitPartId = this.player.hitTestAttachedPart(pos, playerScreenPos);
 
@@ -307,9 +472,12 @@ export class GameEngine {
   };
 
   private readonly handlePointerMove = (event: PointerEvent): void => {
+    if (this.phase !== 'playing') {
+      return;
+    }
+
     const pos = this.getCanvasCoords(event);
 
-    // Passive hover feedback for detachable parts
     if (!this.pointer.isDown) {
       const playerScreenPos = this.worldToScreen(this.player.position);
       const hoveredId = this.player.hitTestAttachedPart(pos, playerScreenPos);
@@ -361,7 +529,6 @@ export class GameEngine {
         Math.max(0, outwardPull / INSTANT_DETACH_OUTWARD_PX)
       );
 
-      // Elastic resistance so the part stretches tangibly outward before snapping free
       const clampedOutward = Math.max(-8, outwardPull);
       const tangentX = totalDx - outwardPull * outward.x;
       const tangentY = totalDy - outwardPull * outward.y;
@@ -371,7 +538,6 @@ export class GameEngine {
       };
       this.player.updatePullPart(visualOffset, tension);
 
-      // Instant peel-off once pulled past the snap threshold
       if (outwardPull >= INSTANT_DETACH_OUTWARD_PX) {
         this.flingPulledPart(totalDx, totalDy, outward);
         this.finishPointerInteraction(event.pointerId);
@@ -431,7 +597,6 @@ export class GameEngine {
       return;
     }
 
-    // Blend drag direction with outward normal so flung parts always launch cleanly away
     const pullLen = Math.hypot(pullDx, pullDy);
     const dragDirX = pullLen > 1 ? pullDx / pullLen : outwardDir.x;
     const dragDirY = pullLen > 1 ? pullDy / pullLen : outwardDir.y;
@@ -469,6 +634,28 @@ export class GameEngine {
       { x: dirX, y: dirY },
       detached.accentColor
     );
+
+    this.emitHudIfChanged();
+  }
+
+  private resetActivePointer(): void {
+    if (this.interactionMode === 'pull-part') {
+      this.player.cancelPullPart();
+    } else if (this.interactionMode === 'pan-space') {
+      this.player.endDrag(performance.now());
+    }
+    if (
+      this.pointer.pointerId !== null &&
+      this.canvas.hasPointerCapture &&
+      this.canvas.hasPointerCapture(this.pointer.pointerId)
+    ) {
+      this.canvas.releasePointerCapture(this.pointer.pointerId);
+    }
+    this.interactionMode = 'none';
+    this.pullSession = null;
+    this.pointer.isDown = false;
+    this.pointer.pointerId = null;
+    this.player.setHoveredPartId(null);
   }
 
   private finishPointerInteraction(pointerId: number): void {
@@ -483,6 +670,12 @@ export class GameEngine {
     this.pullSession = null;
     this.pointer.isDown = false;
     this.pointer.pointerId = null;
+
+    if (this.phase !== 'playing') {
+      this.player.setHoveredPartId(null);
+      this.canvas.style.cursor = 'default';
+      return;
+    }
 
     const playerScreenPos = this.worldToScreen(this.player.position);
     const hoveredId = this.player.hitTestAttachedPart(

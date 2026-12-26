@@ -13,8 +13,14 @@ body,
   height: 100%;
   overflow: hidden;
   background-color: #100e26;
-  color: #e8e6f5;
-  font-family: 'Courier New', Courier, monospace;
+  color: #eeebff;
+  font-family:
+    'Hiragino Kaku Gothic ProN',
+    'Yu Gothic',
+    'Meiryo',
+    system-ui,
+    -apple-system,
+    sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
@@ -24,4 +30,345 @@ canvas {
   display: block;
   image-rendering: pixelated;
   touch-action: none;
+}
+
+.app-shell {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Title screen overlay */
+.overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(
+    circle at center,
+    rgba(16, 13, 38, 0.34) 0%,
+    rgba(10, 8, 26, 0.72) 100%
+  );
+}
+
+.title-card {
+  width: min(560px, 100%);
+  padding: 36px 30px 28px;
+  border-radius: 8px;
+  background: rgba(20, 17, 46, 0.82);
+  border: 1px solid rgba(196, 186, 245, 0.28);
+  box-shadow:
+    0 18px 48px rgba(6, 4, 18, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(8px);
+  text-align: center;
+}
+
+.title-eyebrow {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  color: #a9a1d6;
+  margin-bottom: 10px;
+}
+
+.title-heading {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: clamp(32px, 6vw, 46px);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #f6f3ff;
+  text-shadow: 0 0 18px rgba(178, 156, 255, 0.38);
+  margin-bottom: 12px;
+}
+
+.title-catchcopy {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #f7e4a6;
+  margin-bottom: 8px;
+}
+
+.title-subcopy {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #c7c1e6;
+  margin-bottom: 26px;
+}
+
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.mode-button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px 16px 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(196, 186, 245, 0.28);
+  background: rgba(34, 29, 74, 0.72);
+  color: #f3f0ff;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.mode-button:hover {
+  transform: translateY(-2px);
+  background: rgba(49, 41, 102, 0.86);
+  border-color: rgba(246, 223, 152, 0.7);
+  box-shadow: 0 8px 24px rgba(12, 8, 34, 0.45);
+}
+
+.mode-button:active {
+  transform: translateY(0);
+}
+
+.mode-badge {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: rgba(184, 156, 255, 0.18);
+  color: #dcd0ff;
+}
+
+.mode-button--timed .mode-badge {
+  background: rgba(247, 228, 166, 0.18);
+  color: #f7e4a6;
+}
+
+.mode-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.mode-desc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #beb7de;
+}
+
+.title-hints {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #9e97c4;
+}
+
+.hint-dot {
+  opacity: 0.6;
+}
+
+/* In-game HUD */
+.hud-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 18px;
+}
+
+.hud-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hud-status-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hud-pill {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 6px;
+  background: rgba(19, 16, 44, 0.72);
+  border: 1px solid rgba(196, 186, 245, 0.24);
+  backdrop-filter: blur(4px);
+}
+
+.hud-label {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: #a79fd1;
+}
+
+.hud-value {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #f6f3ff;
+}
+
+.hud-timer--low {
+  border-color: rgba(255, 138, 162, 0.68);
+  background: rgba(54, 20, 46, 0.78);
+}
+
+.hud-timer--low .hud-value {
+  color: #ff9cb0;
+}
+
+.hud-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.hud-button {
+  padding: 9px 14px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease;
+}
+
+.hud-button:active {
+  transform: translateY(1px);
+}
+
+.hud-button--primary {
+  background: rgba(246, 223, 152, 0.18);
+  border: 1px solid rgba(246, 223, 152, 0.62);
+  color: #fff2c6;
+  backdrop-filter: blur(4px);
+}
+
+.hud-button--primary:hover {
+  background: rgba(246, 223, 152, 0.3);
+  border-color: #ffe8a3;
+}
+
+.hud-button--ghost {
+  background: rgba(19, 16, 44, 0.7);
+  border: 1px solid rgba(196, 186, 245, 0.28);
+  color: #d7d1f2;
+  backdrop-filter: blur(4px);
+}
+
+.hud-button--ghost:hover {
+  background: rgba(38, 33, 82, 0.85);
+  border-color: rgba(215, 209, 242, 0.55);
+}
+
+.hud-bottom {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 4px;
+}
+
+.hud-guide,
+.hud-toast {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  background: rgba(19, 16, 44, 0.66);
+  border: 1px solid rgba(196, 186, 245, 0.2);
+  color: #cec8ea;
+  backdrop-filter: blur(4px);
+}
+
+.hud-toast {
+  color: #f7e4a6;
+  border-color: rgba(247, 228, 166, 0.36);
+}
+
+/* Completed dock (leaves the spinning planet visible in center) */
+.completed-dock {
+  position: absolute;
+  inset: auto 0 24px 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 18px;
+  pointer-events: none;
+}
+
+.completed-card {
+  pointer-events: auto;
+  width: min(440px, 100%);
+  padding: 20px 22px;
+  border-radius: 8px;
+  background: rgba(20, 17, 46, 0.86);
+  border: 1px solid rgba(246, 223, 152, 0.36);
+  box-shadow: 0 14px 36px rgba(6, 4, 18, 0.55);
+  backdrop-filter: blur(8px);
+  text-align: center;
+}
+
+.completed-eyebrow {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: #f7e4a6;
+  margin-bottom: 6px;
+}
+
+.completed-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: #f6f3ff;
+  margin-bottom: 6px;
+}
+
+.completed-meta {
+  font-size: 13px;
+  color: #c5bfe4;
+  margin-bottom: 16px;
+}
+
+.completed-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 560px) {
+  .title-card {
+    padding: 26px 18px 22px;
+  }
+
+  .mode-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hud-layer {
+    padding: 12px;
+  }
 }

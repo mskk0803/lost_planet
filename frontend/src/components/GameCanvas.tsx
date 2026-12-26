@@ -1,12 +1,21 @@
 import { useEffect, useRef } from 'react';
-import { GameEngine } from '../game/GameEngine';
+import { GameEngine, type GameEngineCallbacks } from '../game/GameEngine';
+
+interface GameCanvasProps {
+  onEngineReady: (engine: GameEngine | null) => void;
+  callbacks: GameEngineCallbacks;
+}
 
 /**
  * Thin React host for the HTML5 Canvas 2D GameEngine.
  * Keeps all 60fps loop and rendering work outside React state.
  */
-export function GameCanvas() {
+export function GameCanvas({ onEngineReady, callbacks }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const callbacksRef = useRef<GameEngineCallbacks>(callbacks);
+
+  callbacksRef.current = callbacks;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -14,13 +23,21 @@ export function GameCanvas() {
       return;
     }
 
-    const engine = new GameEngine(canvas);
+    const engine = new GameEngine(canvas, {
+      onHudChange: (snapshot) => callbacksRef.current.onHudChange?.(snapshot),
+      onComplete: (result) => callbacksRef.current.onComplete?.(result),
+    });
+
+    engineRef.current = engine;
+    onEngineReady(engine);
     engine.start();
 
     return () => {
       engine.destroy();
+      engineRef.current = null;
+      onEngineReady(null);
     };
-  }, []);
+  }, [onEngineReady]);
 
   return (
     <canvas
