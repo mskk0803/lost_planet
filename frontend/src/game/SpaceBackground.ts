@@ -1,12 +1,13 @@
-import type { ViewportSize } from './types';
+import type { Vec2, ViewportSize } from './types';
 
 interface DistantStar {
-  /** Normalized horizontal coordinate [0, 1] */
+  /** Normalized base coordinate [0, 1] */
   nx: number;
-  /** Normalized vertical coordinate [0, 1] */
   ny: number;
   /** Pixel size (1 or 2) */
   size: number;
+  /** Depth parallax multiplier */
+  parallax: number;
   baseAlpha: number;
   twinkleSpeed: number;
   twinklePhase: number;
@@ -17,9 +18,14 @@ const NOISE_TILE_SIZE = 160;
 const NOISE_FRAME_COUNT = 4;
 const NOISE_FRAME_INTERVAL_SEC = 1 / 8; // Subtle analog film cadence (~8fps)
 const STAR_COLORS = ['#dcd7f7', '#b9b4e8', '#f5e9d3', '#9db7e8'];
+const PARALLAX_LAYERS = [0.12, 0.28, 0.52] as const;
+
+function positiveMod(value: number, modulus: number): number {
+  return ((value % modulus) + modulus) % modulus;
+}
 
 /**
- * Renders the deep blue-violet night sky, subtle distant pixel stars,
+ * Renders the deep blue-violet night sky, parallax distant pixel stars,
  * and pre-baked analog grain noise overlay.
  */
 export class SpaceBackground {
@@ -33,7 +39,7 @@ export class SpaceBackground {
 
   constructor() {
     this.createNoiseTiles();
-    this.createDistantStars(56);
+    this.createDistantStars(72);
   }
 
   public update(dt: number): void {
@@ -48,7 +54,11 @@ export class SpaceBackground {
     }
   }
 
-  public render(ctx: CanvasRenderingContext2D, viewport: ViewportSize): void {
+  public render(
+    ctx: CanvasRenderingContext2D,
+    viewport: ViewportSize,
+    cameraPosition: Readonly<Vec2> = { x: 0, y: 0 }
+  ): void {
     const { width, height } = viewport;
     if (width <= 0 || height <= 0) {
       return;
@@ -57,7 +67,7 @@ export class SpaceBackground {
     ctx.imageSmoothingEnabled = false;
 
     this.renderSkyGradient(ctx, width, height);
-    this.renderDistantStars(ctx, width, height);
+    this.renderDistantStars(ctx, width, height, cameraPosition);
     this.renderAnalogNoise(ctx, width, height);
   }
 
@@ -96,7 +106,8 @@ export class SpaceBackground {
   private renderDistantStars(
     ctx: CanvasRenderingContext2D,
     width: number,
-    height: number
+    height: number,
+    cameraPosition: Readonly<Vec2>
   ): void {
     ctx.save();
     for (const star of this.stars) {
@@ -105,8 +116,12 @@ export class SpaceBackground {
       ctx.globalAlpha = star.baseAlpha * twinkle;
       ctx.fillStyle = star.color;
 
-      const x = Math.floor(star.nx * width);
-      const y = Math.floor(star.ny * height);
+      const x = Math.floor(
+        positiveMod(star.nx * width - cameraPosition.x * star.parallax, width)
+      );
+      const y = Math.floor(
+        positiveMod(star.ny * height - cameraPosition.y * star.parallax, height)
+      );
       ctx.fillRect(x, y, star.size, star.size);
     }
     ctx.restore();
@@ -190,11 +205,16 @@ export class SpaceBackground {
 
     for (let i = 0; i < count; i++) {
       const colorIndex = Math.floor(nextRand() * STAR_COLORS.length);
+      const layerRoll = nextRand();
+      const layerIndex = layerRoll < 0.55 ? 0 : layerRoll < 0.85 ? 1 : 2;
+      const parallax = PARALLAX_LAYERS[layerIndex] ?? 0.12;
+
       this.stars.push({
         nx: nextRand(),
         ny: nextRand(),
-        size: nextRand() > 0.82 ? 2 : 1,
-        baseAlpha: 0.2 + nextRand() * 0.42,
+        size: layerIndex === 2 && nextRand() > 0.45 ? 2 : 1,
+        parallax,
+        baseAlpha: 0.18 + layerIndex * 0.1 + nextRand() * 0.28,
         twinkleSpeed: 0.4 + nextRand() * 1.1,
         twinklePhase: nextRand() * Math.PI * 2,
         color: STAR_COLORS[colorIndex] ?? '#dcd7f7',
